@@ -29,7 +29,7 @@ public class ParquetBuilder
 
     public ParquetSchema BuildSchema()
         => new ParquetSchema(Fields);
-    
+
     public IEnumerable<DataColumn> GetColumns()
         => Fields.Select((t, i) => new DataColumn(t, Arrays[i]));
 
@@ -45,7 +45,7 @@ public class ParquetBuilder
         await using var writer = await ParquetWriter.CreateAsync(schema, stream);
         writer.CompressionLevel = level;
         writer.CompressionMethod = method;
-        var rg = writer.CreateRowGroup();
+        using var rg = writer.CreateRowGroup();
         var columns = GetColumns().ToList();
         foreach (var c in columns)
             await rg.WriteColumnAsync(c);
