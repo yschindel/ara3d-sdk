@@ -14,9 +14,9 @@ public record struct PackedMaterial(byte R, byte G, byte B, byte A, byte Metalli
 
 public record struct Material(Color Color, float Metallic, float Roughness)
 {
-    public static Color DefaultColor = new(0.5f, 0.5f, 0.5f, 1f);
-    public static float DefaultMetallic = 0.1f;
-    public static float DefaultRoughness = 0.5f;
+    public static Color DefaultColor = new(0.85f, 0.85f, 0.95f, 1f);
+    public static float DefaultMetallic = 0f;
+    public static float DefaultRoughness = 0.7f;
     public static Material Default = new(DefaultColor, DefaultMetallic, DefaultRoughness);
     
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -67,4 +67,16 @@ public record struct Material(Color Color, float Metallic, float Roughness)
             Color.A.Value.ToByteFromNormalized(),
             Metallic.ToByteFromNormalized(),
             Roughness.ToByteFromNormalized());
+
+    public bool Transparent
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Color.A <= 0.999f;
+    }
+
+    public bool Visible
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Color.A >= 0.001f;
+    }
 }

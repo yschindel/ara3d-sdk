@@ -19,7 +19,7 @@ public unsafe class MemoryOwner<T> : IMemoryOwner<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public MemoryOwner(IMemoryOwner memory)
     {
-        if (memory.Bytes.Count % sizeof(T) != 0)
+        if (memory.Bytes.Length % sizeof(T) != 0)
             throw new Exception($"Cannot cast memory to type {typeof(T)}");
 
         Memory = memory;
@@ -44,7 +44,6 @@ public unsafe class MemoryOwner<T> : IMemoryOwner<T>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => Buffer.Count; 
     }
-
 
     public ref T this[int index]
     {
@@ -78,7 +77,7 @@ public unsafe class MemoryOwner<T> : IMemoryOwner<T>
     IEnumerator IEnumerable.GetEnumerator()
         => ((IEnumerable)Buffer).GetEnumerator();
 
-    public IMemoryOwner<T1> Cast<T1>()
+    public IMemoryOwner<T1> Convert<T1>()
         where T1 : unmanaged
     {
         var r = new MemoryOwner<T1>(Memory);

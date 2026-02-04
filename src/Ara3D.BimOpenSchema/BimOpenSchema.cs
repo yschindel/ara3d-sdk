@@ -24,33 +24,45 @@ namespace Ara3D.BimOpenSchema;
 /// This data structure can also be used directly in C# code as am efficient
 /// in-memory data structure for code-based workflows.
 /// </summary>
-public class BimData
+public interface IBimData
 {
-    public List<ParameterDescriptor> Descriptors { get; set; } = [];
-    public List<ParameterInt> IntegerParameters { get; set; } = [];
-    public List<ParameterDouble> DoubleParameters { get; set; } = [];
-    public List<ParameterString> StringParameters { get; set; } = [];
-    public List<ParameterEntity> EntityParameters { get; set; } = [];
-    public List<ParameterPoint> PointParameters { get; set; } = [];
-    public List<Document> Documents { get; set; } = [];
-    public List<Entity> Entities { get; set; } = [];
-    public List<string> Strings { get; set; } = [];
-    public List<Point> Points { get; set; } = [];
-    public List<EntityRelation> Relations { get; set; } = [];
-    public BimGeometry Geometry { get; set; }
+    Manifest Manifest { get; }
+    IReadOnlyList<ParameterDescriptor> Descriptors { get; } 
+    IReadOnlyList<ParameterInt> IntegerParameters { get; } 
+    IReadOnlyList<ParameterSingle> SingleParameters { get; } 
+    IReadOnlyList<ParameterString> StringParameters { get; } 
+    IReadOnlyList<ParameterEntity> EntityParameters { get; } 
+    IReadOnlyList<ParameterPoint> PointParameters { get; } 
+    IReadOnlyList<Document> Documents { get; } 
+    IReadOnlyList<Entity> Entities { get; } 
+    IReadOnlyList<string> Strings { get; } 
+    IReadOnlyList<Point> Points { get; } 
+    IReadOnlyList<EntityRelation> Relations { get; }
+    IReadOnlyList<Diagnostic> Diagnostics { get; }
+    BimGeometry Geometry { get; }
+}
+
+// Usually stored as a .JSON file in the BOS package. 
+public class Manifest
+{
+    public const string CurrentVersion = "0.2";
+    public string BimOpenSchemaVersion { get; set; } = CurrentVersion;
+    public string GeneratorApplication { get; set; }
+    public string GeneratorVersion { get; set; }
+    public object ExportOptions { get; set; }
 }
 
 //==
 // Enumerations used for indexing tables. Provides type-safety and convenience in code
 //
-// The choice of long provides future proofing. 
 
-public enum EntityIndex : long { }
-public enum PointIndex : long { }
-public enum DocumentIndex : long { }
-public enum DescriptorIndex : long { }
-public enum StringIndex : long { }
-public enum RelationIndex : long { }
+
+public enum EntityIndex : int { }
+public enum PointIndex : int { }
+public enum DocumentIndex : int { }
+public enum DescriptorIndex : int { }
+public enum StringIndex : int { }
+public enum RelationIndex : int { }
 
 //==
 // Main data type 
@@ -59,7 +71,7 @@ public enum RelationIndex : long { }
 /// Corresponds roughly to an element in the Revit file.
 /// Some items are associated with entities that are not expressly derived from Element (e.g., Document, 
 /// </summary>
-public record Entity
+public record struct Entity
 (
     // ElementID in Revit, and Step Line # in IFC
     // Will be unique when combined with a DocumentIndex (e.g., "${LocalId}-{Document}" would be a unique string identifier within the database). 
@@ -67,7 +79,7 @@ public record Entity
     long LocalId,
 
     // UniqueID in Revit, and GlobalID in IFC (not stored in string table, because it is never duplicated)
-    string GlobalId, 
+    StringIndex GlobalId, 
 
     // The index of the document this entity is part of 
     DocumentIndex Document,
@@ -76,13 +88,16 @@ public record Entity
     StringIndex Name,
 
     // The category of the entity
-    StringIndex Category
+    EntityIndex Category,
+    
+    // The "type" of the entity if it is an instance 
+    EntityIndex Type
 );
 
 /// <summary>
 /// Corresponds with a specific Revit or IFC file 
 /// </summary>
-public record Document
+public record struct Document
 (
     StringIndex Title,
     StringIndex Path
@@ -91,11 +106,11 @@ public record Document
 /// <summary>
 /// Represents 3D location data.
 /// </summary>
-public record Point
+public record struct Point
 (
-    double X,
-    double Y,
-    double Z
+    float X,
+    float Y,
+    float Z
 );
 
 /// <summary>
@@ -104,18 +119,18 @@ public record Point
 /// </summary>
 public enum ParameterType
 {
-    Int, 
-    Bool = Int,
-    Double,
-    Entity,
-    String,
-    Point,
+    Int = 0, 
+    Bool = Int, 
+    Number = 1,
+    Entity = 2,
+    String = 3,
+    Point = 4,
 }
 
 /// <summary>
 /// Meta-information for understanding a parameter 
 /// </summary>
-public record ParameterDescriptor
+public record struct ParameterDescriptor
 (
     StringIndex Name,
     StringIndex Units,
@@ -132,7 +147,7 @@ public record ParameterDescriptor
 /// <summary>
 /// A 32-bit integer parameter value
 /// </summary>
-public record ParameterInt
+public record struct ParameterInt
 (
     EntityIndex Entity,
     DescriptorIndex Descriptor,
@@ -142,7 +157,7 @@ public record ParameterInt
 /// <summary>
 /// A parameter value representing text
 /// </summary>
-public record ParameterString
+public record struct ParameterString
 (
     EntityIndex Entity,
     DescriptorIndex Descriptor,
@@ -150,19 +165,19 @@ public record ParameterString
 );
 
 /// <summary>
-/// A 64-bit precision floating point (decimal) numeric parameter value
+/// A 32-bit single precision floating point numeric parameter value
 /// </summary>
-public record ParameterDouble
+public record struct ParameterSingle
 (
     EntityIndex Entity,
     DescriptorIndex Descriptor,
-    double Value
+    float Value
 );
 
 /// <summary>
 /// A parameter value which references another entity 
 /// </summary>
-public record ParameterEntity
+public record struct ParameterEntity
 (
     EntityIndex Entity,
     DescriptorIndex Descriptor,
@@ -172,7 +187,7 @@ public record ParameterEntity
 /// <summary>
 /// A 32-bit integer parameter value
 /// </summary>
-public record ParameterPoint
+public record struct ParameterPoint
 (
     EntityIndex Entity,
     DescriptorIndex Descriptor,
@@ -185,7 +200,7 @@ public record ParameterPoint
 /// <summary>
 /// Expresses different kinds of relationships between entities 
 /// </summary>
-public record EntityRelation
+public record struct EntityRelation
 (
     EntityIndex EntityA,
     EntityIndex EntityB,
@@ -206,42 +221,57 @@ public enum RelationType
     // Represents spatial relationships. Like part of a level, or a room.  
     ContainedIn = 2,
 
-    // Used to express family instance to family type relationship  
-    InstanceOf = 3,
-
     // For parts or openings that occur within a host (such as windows or doorways). 
-    HostedBy = 4,
+    HostedBy = 3,
 
     // For parent-child relationships in a graph (e.g. sub-categories)
-    ChildOf = 5,
+    ChildOf = 4,
 
     // Represents relationship of compound structures and their constituents 
-    HasLayer = 6,
+    HasLayer = 5,
 
     // Represents different kinds of material relationships
-    HasMaterial = 7,
+    HasMaterial = 6,
 
     // Two-way connectivity relationship. Can assume that only one direction is stored in DB 
-    ConnectsTo = 8,
+    ConnectsTo = 7,
 
     // MEP networks and connection manager
-    HasConnector = 9,
+    HasConnector = 8,
     
     // For space <-> boundary relationships. 
-    BoundedBy = 10,
+    BoundedBy = 9,
 
     // Can traverse from one space to another (e.g., portal)
-    TraverseTo = 11, 
+    TraverseTo = 10, 
 
     // Relationship between openings (e.g., doorways, window frame) and hosts  
-    Voids = 12,
+    Voids = 11,
 
     // When an object like a door or window fills a void 
-    Fills = 13,
+    Fills = 12,
 
     // For finishes on walls/floors/ceilings
-    Covers = 14,
+    Covers = 13,
 
     // For MEP systems (e.g., HVAC) providing service to a zone
-    Serves = 15,
+    Serves = 14,
 }
+
+
+public enum DiagnosticType
+{
+    RevitWarning,
+    RevitError,
+    ExporterWarning,
+    ExporterError,
+    ExporterInfo
+}
+
+public record struct Diagnostic
+(
+    DiagnosticType Type,
+    DocumentIndex Document,
+    EntityIndex Entity,
+    StringIndex Message
+);

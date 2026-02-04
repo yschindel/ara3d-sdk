@@ -100,9 +100,15 @@ namespace Ara3D.Utils
         public static string GetTimeStamp()
             => DateTime.Now.ToTimeStamp();
 
+        /// <summary>
+        /// Returns the file name without the directory, but with the extension.
+        /// </summary>
         public static string GetFileName(this FilePath filePath)
             => Path.GetFileName(filePath);
 
+        /// <summary>
+        /// Returns the file name without the directory and without the extension.
+        /// </summary>
         public static string GetFileNameWithoutExtension(this FilePath filePath)
             => Path.GetFileNameWithoutExtension(filePath);
 
@@ -403,6 +409,9 @@ namespace Ara3D.Utils
         public static FilePath ChangeExtension(this FilePath filePath, string ext)
             => Path.ChangeExtension(filePath, ext);
 
+        public static FilePath ChangeBaseName(this FilePath filePath, string name)
+            => filePath.GetDirectory().RelativeFile(name) + filePath.GetExtension();
+
         public static FilePath StripExtension(this FilePath filePath)
             => Path.ChangeExtension(filePath, null);
 
@@ -566,6 +575,9 @@ namespace Ara3D.Utils
 
         public static string[] ReadAllLines(this FilePath self)
             => File.ReadAllLines(self);
+
+        public static FilePath GetMostRecentFile(this DirectoryPath self, string searchPattern)
+            => self.GetFiles(searchPattern).OrderByDescending(f => f.GetModifiedTime()).FirstOrDefault();
 
         public static FilePath WriteAllText(this FilePath self, string contents)
         {

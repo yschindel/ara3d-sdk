@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Windows;
 using System.Windows.Controls;
+using Ara3D.Extras;
 using MessageBox = System.Windows.Forms.MessageBox;
 using OpenFileDialog = System.Windows.Forms.OpenFileDialog;
 
@@ -19,6 +20,7 @@ namespace Ara3D.BimOpenSchema.Browser
     {
         public BimData Data;
         public BimModel3D Model3D;
+        public Model3D ToModel3D() => Model3D.RenderModelData.ToModel3D();
         public BimObjectModel ObjectModel => Model3D.ObjectModel;
         public IReadOnlyList<IDataTable> Tables;
         public Grouping CurrentGrouping = Grouping.None;
@@ -29,15 +31,16 @@ namespace Ara3D.BimOpenSchema.Browser
 
         public enum Grouping
         {
+            AlphaName,
             None,
             Document,
-            //CategoryType,
             Level,
             Group,
             Room,
             Class,
             Category,
-            FamilyType, 
+            CategoryType,
+            Type, 
         }
 
         public MainWindow()
@@ -69,7 +72,7 @@ namespace Ara3D.BimOpenSchema.Browser
         public static void SaveToGltf(BimModel3D model, FilePath filePath)
         {
             var builder = new GltfBuilder();
-            builder.SetModel(model.Model3D);
+            builder.SetModel(model.RenderModelData.ToModel3D());
             var bytes = new List<byte>();
             var data = builder.Build(bytes);
             data.Export(bytes, filePath);
@@ -84,7 +87,7 @@ namespace Ara3D.BimOpenSchema.Browser
             Model3D = null;
             CurrentFile = fp;
             Data = await fp.ReadBimDataFromParquetZipAsync().ConfigureAwait(false);
-            Model3D = BimModel3D.Create(Data);
+            Model3D = BimModel3D.Create(Data, true);
             await UpdateTables();
         }
 
@@ -148,8 +151,12 @@ namespace Ara3D.BimOpenSchema.Browser
             {
                 case Grouping.None:
                     return ObjectModel.Entities.GroupBy(_ => "All");
+                case Grouping.AlphaName:
+                    return ObjectModel.Entities.GroupBy(e => e.Name.IsNullOrEmpty() ? " " : e.Name[0].ToString());
                 case Grouping.Category:
                     return ObjectModel.Entities.GroupBy(e => e.Category);
+                case Grouping.CategoryType:
+                    return ObjectModel.Entities.GroupBy(e => e.CategoryType);
                 case Grouping.Level:
                     return ObjectModel.Entities.GroupBy(e => e.LevelName);
                 case Grouping.Group:
@@ -160,8 +167,8 @@ namespace Ara3D.BimOpenSchema.Browser
                     return ObjectModel.Entities.GroupBy(e => e.RoomName);
                 case Grouping.Document:
                     return ObjectModel.Entities.GroupBy(e => e.DocumentTitle);
-                case Grouping.FamilyType:
-                    return ObjectModel.Entities.GroupBy(e => e.FamilyType);
+                case Grouping.Type:
+                    return ObjectModel.Entities.GroupBy(e => e.Type);
                 default:
                     throw new ArgumentOutOfRangeException();
             }
@@ -193,7 +200,7 @@ namespace Ara3D.BimOpenSchema.Browser
             }
 
             var folder = ChooseFolder();
-            if (!folder?.Exists() == true)
+            if (!folder.Exists())
                 return;
 
             using var waitContext = new WpfWaitContext();
@@ -214,7 +221,7 @@ namespace Ara3D.BimOpenSchema.Browser
             }
 
             var folder = ChooseFolder();
-            if (!folder?.Exists() == true)
+            if (!folder.Exists())
                 return;
 
             using var waitContext = new WpfWaitContext();
@@ -229,7 +236,7 @@ namespace Ara3D.BimOpenSchema.Browser
         public void SaveGltf(IEnumerable<EntityModel> entities, FilePath fp)
         {
             var entityIndices = entities.Select(em => (int)em.Index).ToHashSet();
-            var newModel = Model3D.Model3D.FilterAndRemoveUnusedMeshes(i => entityIndices.Contains(i.EntityIndex));
+            var newModel = Model3D.RenderModelData.ToModel3D().FilterAndRemoveUnusedMeshes(i => entityIndices.Contains(i.EntityIndex));
             if (newModel.Instances.Count > 0 && newModel.Meshes.Count > 0)
                 newModel.WriteGlb(fp);
         }
@@ -237,7 +244,7 @@ namespace Ara3D.BimOpenSchema.Browser
         private async void ExportParquet_Click(object sender, RoutedEventArgs e)
         {
             var folder = ChooseFolder();
-            if (!folder?.Exists() == true)
+            if (folder.Exists())
                 return;
 
             if (!File.Exists(CurrentFile))
@@ -263,31 +270,6 @@ namespace Ara3D.BimOpenSchema.Browser
             catch (Exception ex)
             {
                 MessageBox.Show($"Error occured when exporting parquet files: {ex}");
-            }
-        }
-
-        private async void ExportSplitBOS_Click(object sender, RoutedEventArgs e)
-        {
-            if (GroupedEntities.Count <= 1)
-            {
-                MessageBox.Show("Exporting split BOS files requires one of the grouping options to be used");
-                return;
-            }
-
-            var folder = ChooseFolder();
-            if (!folder?.Exists() == true)
-                return;
-
-            if (!File.Exists(CurrentFile))
-                return;
-
-            try
-            {
-                // TODO: create new BOS files. 
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error occured when exporting BOS files: {ex}");
             }
         }
 

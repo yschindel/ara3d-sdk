@@ -1,10 +1,9 @@
-﻿using System.Linq;
-using Ara3D.Utils;
+﻿using Ara3D.Utils;
 using System.IO;
 using System.IO.Compression;
 using Ara3D.BimOpenSchema;
-using Ara3D.BimOpenSchema.IO;
 using Ara3D.Collections;
+using Ara3D.Extras;
 using Ara3D.Logging;
 using Autodesk.Revit.DB;
 using Parquet;
@@ -22,7 +21,7 @@ namespace Ara3D.Bowerbird.RevitSamples
             if (demoPhase != ElementId.InvalidElementId)
                 return false;
             var cat = g.Element.Category;
-            if (cat == null)
+            if (cat == null) 
                 return false;
             if (cat.CategoryType != CategoryType.Model)
                 return false;
@@ -31,54 +30,40 @@ namespace Ara3D.Bowerbird.RevitSamples
             return true;
         }
 
-        public static BimGeometry ToBimGeometry(this Document doc, BimOpenSchemaRevitBuilder rbdb, bool recurseLinks)
+        public static Material DefaultMaterial = new Material(new(0.8f, 0.8f, 0.8f, 1), 0.05f, 0.3f);
+
+        public static void BuildGeometry(this BosMeshGatherer meshGatherer, BimGeometryBuilder builder)
         {
-            var meshGatherer = new MeshGatherer(rbdb);
-            var options = new Options()
-            {
-                ComputeReferences = true,
-                DetailLevel = ViewDetailLevel.Fine,
-            };
-
-            meshGatherer.CollectMeshes(doc, options, recurseLinks, Transform.Identity);
-
-            var builder = new BimGeometryBuilder();
+            var meshOffset = builder.Meshes.Count;
             builder.Meshes.AddRange(meshGatherer.MeshList.Select(m => m.ToAra3D()));
 
-            var geometries = meshGatherer.Geometries.Where(IsVis).ToList();
+            var geometries = meshGatherer.Geometries;
             foreach (var g in geometries)
             {
                 if (g == null)
                     continue;
 
-                var defaultMatIndex = builder.AddMaterial(g.DefaultMaterial ?? Material.Default);
+                var isHidden = IsVis(g) ? (byte)0 : (byte)1;
+                var defaultMatIndex = builder.AddMaterial(g.DefaultMaterial ?? DefaultMaterial);
                 foreach (var part in g.Parts)
                 {
-                    var matIndex = part.Material == null 
+                    var matIndex = part.Material == null    
                         ? defaultMatIndex 
                         : builder.AddMaterial(part.Material.Value);
 
                     var transformIndex = builder.AddTransform(part.Transform.ToAra3D());
-                    var entityIndex = rbdb.GetEntityIndex(g.ElementKey);
-
-                    builder.AddElement((int)entityIndex, matIndex, part.MeshIndex, transformIndex);
+                    builder.AddInstance((int)g.EntityIndex, matIndex, part.MeshIndex + meshOffset, transformIndex, isHidden);
                 }
             }
-
-            return builder.BuildModel();
         }
 
-        public static FilePath ExportBimOpenSchema(this Document currentDoc, BimOpenSchemaExportSettings settings, ILogger logger)
+        public static FilePath ExportBimOpenSchema(this BosRevitBuilder bosRevitBuilder, BimOpenSchemaExportSettings settings, ILogger logger)
         {
-            logger.Log($"Exporting BIM Open Schema Parquet Files");
-            var bimDataBuilder = new BimOpenSchemaRevitBuilder(currentDoc, settings.IncludeLinks);
-            var bimData = bimDataBuilder.Builder.Data;
-            var dataSet = bimData.ToDataSet();
-
-            var inputFile = new FilePath(currentDoc.PathName);
-            var fp = inputFile.ChangeDirectoryAndExt(settings.Folder, settings.FileExtension);
+            logger.Log($"Creating BIM data");
+            var dataSet = bosRevitBuilder.BimDataBuilder.ToDataSet();
 
             logger.Log($"Creating FileStream");
+            var fp = bosRevitBuilder.InputPath.ChangeDirectoryAndExt(settings.Folder, "bos");
             var fs = new FileStream(fp, FileMode.Create, FileAccess.Write, FileShare.None);
 
             logger.Log($"Creating Zip Archive");
@@ -88,23 +73,39 @@ namespace Ara3D.Bowerbird.RevitSamples
             var parquetCompressionLevel = CompressionLevel.Optimal;
             var zipCompressionLevel = CompressionLevel.Fastest;
 
-            logger.Log($"Creating FileStream");
+            logger.Log($"Writing non-geometry data to Zip file {fp}");
             dataSet.WriteParquetToZip(zip,
-            parquetCompressionMethod,
-                    parquetCompressionLevel,
-                    zipCompressionLevel);
+                parquetCompressionMethod,
+                parquetCompressionLevel,
+                zipCompressionLevel);
 
             if (settings.IncludeGeometry)
             {
-                logger.Log($"Creating BIM Geometry");
-                var bimGeometry = ToBimGeometry(currentDoc, bimDataBuilder, settings.IncludeLinks);
-                
                 logger.Log($"Writing BIM geometry");
-                bimGeometry.WriteParquetToZip(zip, parquetCompressionMethod, parquetCompressionLevel, zipCompressionLevel);
+                var bg = bosRevitBuilder.GeometryBuilder.BuildModel();
+                bg.WriteParquetToZip(zip, parquetCompressionMethod, parquetCompressionLevel, zipCompressionLevel);
             }
 
             logger.Log($"Finished writing to {fp}");
             return fp;
         }
+
+        public static FilePath ExportBimOpenSchema(this Document currentDoc, BimOpenSchemaExportSettings settings, ILogger logger)
+        {
+            logger.Log($"Exporting BIM Open Schema Parquet Files");
+
+            var options = new Options()
+            {
+                ComputeReferences = false,
+                DetailLevel = (ViewDetailLevel)settings.DetailLevel,
+            };
+
+            logger.Log($"Create Revit builder and gather links");
+            var bosRevitBuilder = new BosRevitBuilder(options, settings, currentDoc, e => true);
+            return ExportBimOpenSchema(bosRevitBuilder, settings, logger);
+        }
+
+        public static void BuildGeometry(this BosRevitBuilder self)
+            => self.MeshGatherer.BuildGeometry(self.GeometryBuilder);
     }
 }

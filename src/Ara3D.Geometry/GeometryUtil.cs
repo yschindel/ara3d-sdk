@@ -167,6 +167,14 @@
             return (p - closestPoint).Length;
         }
 
+        public static Number Unlerp(this Number value, Number min, Number max)
+        {
+            var d = max - min;
+            if (d.AlmostZero)
+                return 0.5f; // If min and max are equal, return 0.5 to avoid division by zero.
+            return (value - min) / (max - min);
+        }
+
         public static Vector3 InverseLerp(this Vector3 v, Vector3 min, Vector3 max)
             => (v.X.Unlerp(min.X, max.X),
                 v.Y.Unlerp(min.Y, max.Y),
@@ -216,5 +224,498 @@
 
         public static IReadOnlyList<Integer> CornerIndices(this QuadMesh3D self)
             => self.FaceIndices.FlatMap(x => (x.A, x.B, x.C, x.D));
+
+        public static Quad3D Inset(this Quad3D q, float amount)
+            => (q.A.Lerp(q.Center, amount), q.B.Lerp(q.Center, amount),
+                q.C.Lerp(q.Center, amount), q.D.Lerp(q.Center, amount));
+
+        public static Vector3 Bilinear(this Quad3D q, Vector2 uv)
+        {
+            var ab = q.A.Lerp(q.B, uv.X);
+            var dc = q.D.Lerp(q.C, uv.X);
+            return ab.Lerp(dc, uv.Y);
+        }
+
+        public static Quad3D RemapQuad(this Quad3D q, Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+            => (Bilinear(q, a), Bilinear(q, b), Bilinear(q, c), Bilinear(q, d));
+
+        public static Quad3D InsetQuad(this Quad3D q, float x0, float x1, float y0, float y1)
+            => RemapQuad(q, (x0, y0), (1f - x1, y0), (1f - x1, 1f - y1), (x0, 1f - y1));
+
+        public static Quad3D InsetAbs(this Quad3D q, float inset)
+            => InsetAbs(q, inset, inset, inset, inset);
+
+        public static float AbsToRel(this Vector3 a, Vector3 b, float f)
+            => f / (b - a).Length;
+
+        public static float AbsToRel(this Point3D a, Point3D b, float f)
+            => f / (b - a).Length;
+
+        public static Quad3D InsetAbs(this Quad3D q, float x0Abs, float x1Abs, float y0Abs, float y1Abs)
+        {
+            var ab = AbsToRel(q.A, q.B, x0Abs);
+            var ba = AbsToRel(q.B, q.A, x1Abs);
+
+            var cd = AbsToRel(q.C, q.D, x0Abs);
+            var dc = AbsToRel(q.D, q.C, x1Abs);
+
+            var ad = AbsToRel(q.A, q.D, y0Abs);
+            var da = AbsToRel(q.D, q.A, y1Abs);
+
+            var bc = AbsToRel(q.B, q.C, y0Abs);
+            var cb = AbsToRel(q.C, q.B, y1Abs);
+
+            var x0 = (ab + dc) / 2f;
+            var x1 = (ba + cd) / 2f;
+            var y0 = (ad + bc) / 2f;
+            var y1 = (da + cb) / 2f;
+
+            return InsetQuad(q, x0, x1, y0, y1);
+        }
+
+        public static Quad3D GetQuad(this IReadOnlyList<Point3D> points, Integer4 face)
+            => (points[face.A], points[face.B], points[face.C], points[face.D]);
+
+        public static Triangle3D GetTriangle(this IReadOnlyList<Point3D> points, Integer3 face)
+            => (points[face.A], points[face.B], points[face.C]);
+
+        public static Quad3D PushQuad(this Quad3D q, float distance)
+            => q.Translate(q.Normal * distance);
+
+        public static Integer4 InsertFace(this QuadMesh3DBuilder self, Integer4 f, Quad3D q)
+        {
+            var n = self.Points.Count;
+            self.Points.AddRange([q.A, q.B, q.C, q.D]);
+            var f0 = new Integer4(f.A, f.B, n + 1, n);
+            var f1 = new Integer4(f.B, f.C, n + 2, n + 1);
+            var f2 = new Integer4(f.C, f.D, n + 3, n + 2);
+            var f3 = new Integer4(f.D, f.A, n, n + 3);
+            var f4 = new Integer4(n, n + 1, n + 2, n + 3);
+            self.Faces.AddRange([f0, f1, f2, f3, f4]);
+            return f4;
+        }
+
+        public static Integer4 ExtrudeFace(this QuadMesh3DBuilder self, Integer4 f, float amount)
+            => self.InsertFace(f, PushQuad(self.Points.GetQuad(f), amount));
+
+        public static void DeleteLastFace(this QuadMesh3DBuilder self)
+            => self.Faces.RemoveAt(self.Faces.Count - 1);
+
+        public static Quad3D GetLastQuad(this QuadMesh3DBuilder self)
+            => self.Points.GetQuad(self.Faces[^1]);
+
+        public static QuadGrid3D Subdivide(this Quad3D q, int xSegments, int ySegments)
+        {
+            var leftSidePoints = q.A.Sample(q.D, ySegments + 1);
+            var rightSidePoints = q.B.Sample(q.C, ySegments + 1 );
+            var rows = (ySegments + 1).MapRange(i => leftSidePoints[i].Sample(rightSidePoints[i], xSegments + 1));
+            return rows.RowsToArray().ToQuadGrid3D(false, false);
+        }
+
+        public static QuadMesh3D ToQuadMesh3D(this IReadOnlyList<Quad3D> quads)
+            => new(quads.SelectMany(q => q.Points).ToList(),
+                quads.Count.MapRange(i => new Integer4(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3)));
+
+        public static Quad3D UnitXZQuad = ((0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1));
+
+        public static Quad3D XZQuad(float width, float height) => UnitXZQuad.Scale((width, 1, height));
+
+        public static float GetBottomLength(this Quad3D q)
+            => (q.B - q.A).Length;
+
+        public static float GetHeight(this Quad3D q)
+            => ((q.D - q.A).Length + (q.C - q.B).Length) / 2;
+
+
+        /// <summary>
+        /// Returns a quaternion that rotates the model's Z axis (0,0,1) to align with the given direction.
+        /// </summary>
+        public static Quaternion AlignZAxisWith(this Vector3 targetZ)
+        {
+            targetZ = targetZ.Normalize;
+            var currentZ = Vector3.UnitZ;
+
+            if (currentZ.Distance(targetZ) < 1e-6f)
+                return Quaternion.Identity;
+
+            if (currentZ.Distance(-targetZ) < 1e-6f)
+            {
+                // 180-degree rotation around any axis perpendicular to Z
+                var axis = currentZ.NormalizedCross(Vector3.UnitX);
+                if (axis.LengthSquared() < 1e-6f)
+                    axis = currentZ.NormalizedCross(Vector3.UnitY);
+                return Quaternion.CreateFromAxisAngle(axis, MathF.PI);
+            }
+
+            var rotationAxis = currentZ.NormalizedCross(targetZ);
+            var angle = currentZ.Dot(targetZ).Clamp(-1.0f, 1.0f).Acos;
+            return Quaternion.CreateFromAxisAngle(rotationAxis, angle);
+        }
+
+        public static Matrix4x4 AlignToQuad(this Quad3D q)
+            => AlignZAxisWith(q.Normal) * Matrix4x4.CreateTranslation(q.Center);
+
+        /// <summary>
+        /// Returns a quaternion that rotates vector <paramref name="from"/> to align with <paramref name="to"/>.
+        /// </summary>
+        /*
+        public static Quaternion RotateTo(this Vector3 from, Vector3 to, float epsilon = 1e-6f)
+        {
+            var aLen = from.Length();
+            var bLen = to.Length();
+            if (aLen < epsilon || bLen < epsilon)
+                return Quaternion.Identity; // undefined rotation; choose identity
+
+            var a = from / aLen;
+            var b = to / bLen;
+
+            var dot = a.Dot(b);
+
+            // Almost identical direction
+            if (dot > 1f - 1e-6f)
+                return Quaternion.Identity;
+
+            // Almost opposite direction: 180° around any axis orthogonal to 'a'
+            if (dot < -1f + 1e-6f)
+            {
+                // Pick an orthogonal axis: try X, else Y
+                Vector3 axis = Vector3.Cross(a, Vector3.UnitX);
+                if (axis.LengthSquared() < 1e-12f)
+                    axis = Vector3.Cross(a, Vector3.UnitY);
+                axis = axis.Normalize;
+                return Quaternion.CreateFromAxisAngle(axis, MathF.PI);
+            }
+
+            // General case
+            var v = Vector3.Cross(a, b);
+            // Closed-form quaternion (normalized):
+            // q = [v * (1/s), s/2], where s = sqrt((1+dot)*2)
+            float s = MathF.Sqrt((1f + dot) * 2f);
+            float invS = 1f / s;
+
+            var q = new Quaternion(v.X * invS, v.Y * invS, v.Z * invS, s * 0.5f);
+
+            // Ensure unit quaternion (good practice against FP drift)
+            return q.Normalize;
+        }
+        */
+        public static Quaternion RotateTo(this Vector3 from, Vector3 to, float epsilon = 1e-6f)
+        {
+            float aLen = from.Length();
+            float bLen = to.Length();
+            if (aLen < epsilon || bLen < epsilon)
+                return Quaternion.Identity;
+
+            var a = from / aLen;
+            var b = to / bLen;
+
+            // Clamp dot for safety
+            float dot = Math.Clamp(Vector3.Dot(a, b), -1f, 1f);
+
+            // Same direction
+            if (dot > 1f - 1e-6f)
+                return Quaternion.Identity;
+
+            // Opposite direction: 180° around any axis orthogonal to 'a'
+            if (dot < -1f + 1e-6f)
+            {
+                // Pick an orthogonal axis robustly
+                Vector3 axis = Vector3.Cross(a, MathF.Abs(a.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY);
+                axis = axis.Normalize;
+                return Quaternion.CreateFromAxisAngle(axis, MathF.PI); // already unit
+            }
+
+            // Stable general case: q ~ [a×b, 1 + a·b], then normalize
+            Vector3 c = Vector3.Cross(a, b);
+            var q = new Quaternion(c.X, c.Y, c.Z, 1f + dot);
+            q = q.Normalize;
+
+            return q;
+        }
+
+        public static Matrix4x4 ToBoxTransform(this Line3D line, float thickness, float height)
+            => Matrix4x4.CreateScale(line.Length, thickness, height)
+                   * Vector3.UnitX.RotateTo(line.Direction)
+                   * Matrix4x4.CreateTranslation(line.Center);
+
+        public static Matrix4x4 AlignZAxisTransform(this Line3D line)
+            => Matrix4x4.CreateScale(1, 1, line.Length)
+                * Vector3.UnitZ.RotateTo(line.Direction)
+                * Matrix4x4.CreateTranslation(line.A);
+
+        public static LineMesh3D ToLineMesh(this IReadOnlyList<Point3D> points, bool closed)
+        {
+            var lines = new List<Integer2>();
+            for (var i = 0; i < points.Count - 1; i++)
+                lines.Add((i, i + 1));
+            if (closed)
+                lines.Add((points.Count - 1, 0));
+            return new(points, lines);
+        }
+
+        public static Bounds3D FastTransform(this Bounds3D b, Matrix4x4 m)
+        {
+            // Center / extents in local space
+            var c = (b.Min + b.Max) * 0.5f;
+            var e = (b.Max - b.Min) * 0.5f;
+
+            // Transform center (full affine)
+            var c4 = new Vector4(c.X, c.Y, c.Z, 1f).Transform(m);
+            var ct = new Vector3(c4.X, c4.Y, c4.Z);
+
+            // Upper-left 3x3 of m (System.Numerics is row-major fields Mij)
+            // Compute new extents using absolute value of linear part
+            var ex = MathF.Abs(m.M11) * e.X + MathF.Abs(m.M21) * e.Y + MathF.Abs(m.M31) * e.Z;
+            var ey = MathF.Abs(m.M12) * e.X + MathF.Abs(m.M22) * e.Y + MathF.Abs(m.M32) * e.Z;
+            var ez = MathF.Abs(m.M13) * e.X + MathF.Abs(m.M23) * e.Y + MathF.Abs(m.M33) * e.Z;
+
+            var et = new Vector3(ex, ey, ez);
+
+            return new(ct - et, ct + et);
+        }
+
+        public static Vector3 Median(this IReadOnlyList<Vector3> pts)
+        {
+            // Simple approach: copy to arrays and sort each axis.
+            var xs = new float[pts.Count];
+            var ys = new float[pts.Count];
+            var zs = new float[pts.Count];
+            for (int i = 0; i < pts.Count; i++)
+            {
+                xs[i] = pts[i].X; ys[i] = pts[i].Y; zs[i] = pts[i].Z;
+            }
+            Array.Sort(xs); 
+            Array.Sort(ys); 
+            Array.Sort(zs);
+            int mid = pts.Count / 2;
+            return new Vector3(xs[mid], ys[mid], zs[mid]);
+        }
+
+        public static float Quantile(this IReadOnlyList<float> values, float q)
+        {
+            // q in [0,1]. Uses selection-by-sorting; fine for thousands of instances.
+            var tmp = values.ToArray();
+            Array.Sort(tmp);
+            int idx = (int)MathF.Round(q * (tmp.Length - 1));
+            idx = Math.Clamp(idx, 0, tmp.Length - 1);
+            return tmp[idx];
+        }
+
+        public static Point3D GetMedianCenter(this IReadOnlyList<Bounds3D> bounds)
+            => bounds.Map(b => b.Center.Vector3).Median();
+
+        public static Bounds3D GetTotalBounds(this IReadOnlyList<Bounds3D> bounds)
+        {
+            var total = Bounds3D.Empty;
+            foreach (var b in bounds)
+                total = total.Include(b);
+            return total;
+        }
+
+        public static Bounds3D GetTotalBoundsTrimOutliers(this IReadOnlyList<Bounds3D> bounds, float trimFraction = 0.1f)
+        {
+            if (bounds.Count < 5)
+                return bounds.GetTotalBounds();
+
+            var center = GetMedianCenter(bounds);
+            var distances = bounds.Map(b => b.Center.Vector3.Distance(center).Value);
+            
+            // Find distance cutoff at (1-trimFraction) quantile
+            var cutoff = Quantile(distances, 1.0f - trimFraction);
+
+            // Union only inliers
+            var total = Bounds3D.Empty;
+            for (int i = 0; i < bounds.Count; i++)
+                if (distances[i] <= cutoff)
+                    total = total.Include(bounds[i]);
+
+            return total;
+        }
+
+        public static IReadOnlyList<Point3D> GetCircularPoints(this int n, float radius = 1f)
+        {
+            var poly = new RegularPolygon(Point2D.Default, (n + 1));
+            return poly.Points.To3D().Map(p => p * radius);
+        }
+
+        //==
+        
+        public static QuadMesh3D Subdivide(this QuadMesh3D self, int n)
+        {
+            if (n <= 0) throw new ArgumentOutOfRangeException(nameof(n), "n must be >= 1.");
+            if (n == 1) return self;
+
+            var (srcPoints, srcFaces) = self;
+            var builder = new QuadMesh3DBuilder();
+
+            // Reuse original vertices
+            var vertexMap = new Dictionary<int, int>(srcPoints.Count);
+
+            int GetOrAddVertex(int srcIndex)
+            {
+                if (vertexMap.TryGetValue(srcIndex, out var dst)) return dst;
+                dst = builder.Points.Count;
+                builder.Points.Add(srcPoints[srcIndex]);
+                vertexMap[srcIndex] = dst;
+                return dst;
+            }
+
+            // Reuse subdivided edge vertices across adjacent faces.
+            // Key = (minVertex, maxVertex, kFromMin) where kFromMin is 1..n-1.
+            var edgeMap = new Dictionary<(int lo, int hi, int kFromLo), int>();
+
+            int GetOrAddEdgePoint(int i0, int i1, int k) // k in 0..n
+            {
+                if (k <= 0) return GetOrAddVertex(i0);
+                if (k >= n) return GetOrAddVertex(i1);
+
+                var lo = Math.Min(i0, i1);
+                var hi = Math.Max(i0, i1);
+
+                // Convert "k from i0->i1" into "k from lo->hi"
+                var kFromLo = (i0 == lo) ? k : (n - k);
+
+                var key = (lo, hi, kFromLo);
+                if (edgeMap.TryGetValue(key, out var dstIndex))
+                    return dstIndex;
+
+                var pLo = srcPoints[lo];
+                var pHi = srcPoints[hi];
+                var t = kFromLo / (float)n;
+
+                dstIndex = builder.Points.Count;
+                builder.Points.Add(pLo.Lerp(pHi, t));
+                edgeMap[key] = dstIndex;
+                return dstIndex;
+            }
+
+            for (var faceIndex = 0; faceIndex < srcFaces.Count; faceIndex++)
+            {
+                var f = srcFaces[faceIndex];
+                int ia = f.A, ib = f.B, ic = f.C, id = f.D;
+
+                var q = new Quad3D(srcPoints[ia], srcPoints[ib], srcPoints[ic], srcPoints[id]);
+
+                // Grid of vertex indices for this face (size (n+1)x(n+1))
+                var grid = new int[n + 1, n + 1];
+
+                for (var v = 0; v <= n; v++)
+                {
+                    for (var u = 0; u <= n; u++)
+                    {
+                        int idx;
+
+                        // Corners
+                        if (u == 0 && v == 0) idx = GetOrAddVertex(ia);
+                        else if (u == n && v == 0) idx = GetOrAddVertex(ib);
+                        else if (u == n && v == n) idx = GetOrAddVertex(ic);
+                        else if (u == 0 && v == n) idx = GetOrAddVertex(id);
+
+                        // Edges (reuse across faces)
+                        else if (v == 0) idx = GetOrAddEdgePoint(ia, ib, u);         // A->B
+                        else if (u == n) idx = GetOrAddEdgePoint(ib, ic, v);         // B->C
+                        else if (v == n) idx = GetOrAddEdgePoint(id, ic, u);         // D->C (left->right along top edge)
+                        else if (u == 0) idx = GetOrAddEdgePoint(ia, id, v);         // A->D
+
+                        // Interior (unique to this face)
+                        else
+                        {
+                            var uu = u / (float)n;
+                            var vv = v / (float)n;
+                            var uv = new Vector2(uu, vv);
+                            idx = builder.Points.Count;
+                            builder.Points.Add(q.Bilinear(uv));
+                        }
+
+                        grid[u, v] = idx;
+                    }
+                }
+
+                // Emit n*n quads
+                for (var v = 0; v < n; v++)
+                {
+                    for (var u = 0; u < n; u++)
+                    {
+                        var a = grid[u, v];
+                        var b = grid[u + 1, v];
+                        var c = grid[u + 1, v + 1];
+                        var d = grid[u, v + 1];
+                        builder.Faces.Add(new Integer4(a, b, c, d));
+                    }
+                }
+            }
+
+            return builder.ToQuadMesh3D();
+        }
+
+        /// <summary>
+        /// Creates a quad cap from the top numPoints. 
+        /// </summary>
+        public static QuadMesh3D Cap(this QuadMesh3D mesh, IReadOnlyList<int> indices, int segments)
+        {
+            if (indices == null) throw new ArgumentNullException(nameof(indices));
+            if (indices.Count < 3) throw new ArgumentException("Need at least 3 indices to form a polygon.", nameof(indices));
+            if (segments < 1) throw new ArgumentOutOfRangeException(nameof(segments), "segments must be >= 1.");
+
+            var (srcPoints, srcFaces) = mesh;
+
+            // Start with a copy of the input mesh (so we "add a cap" onto it)
+            var builder = new QuadMesh3DBuilder();
+            builder.Points.AddRange(srcPoints);
+            builder.Faces.AddRange(srcFaces);
+
+            // Compute polygon center as average of boundary vertices
+            float cx = 0, cy = 0, cz = 0;
+            for (var i = 0; i < indices.Count; i++)
+            {
+                var p = srcPoints[indices[i]];
+                cx += p.X; cy += p.Y; cz += p.Z;
+            }
+            var inv = 1.0f / indices.Count;
+            var center = new Point3D(cx * inv, cy * inv, cz * inv);
+
+            var m = indices.Count;
+
+            // Ring 0 uses existing boundary indices
+            var prevRing = new int[m];
+            for (var i = 0; i < m; i++)
+                prevRing[i] = indices[i];
+
+            // Create inner rings 1..segments.
+            // Ring "segments" collapses to the center point (all vertices equal), producing a closed cap.
+            for (var r = 1; r <= segments; r++)
+            {
+                var t = r / (float)segments;
+
+                var currRing = new int[m];
+
+                for (var i = 0; i < m; i++)
+                {
+                    var bp = srcPoints[indices[i]];
+                    var p = bp.Lerp(center, t);
+
+                    currRing[i] = builder.Points.Count;
+                    builder.Points.Add(p);
+                }
+
+                // Connect prev ring to current ring with a quad strip
+                for (var i = 0; i < m; i++)
+                {
+                    var iNext = (i + 1) % m;
+
+                    var a = prevRing[i];
+                    var b = prevRing[iNext];
+                    var c = currRing[iNext];
+                    var d = currRing[i];
+
+                    builder.Faces.Add(new Integer4(a, b, c, d));
+                }
+
+                prevRing = currRing;
+            }
+
+            return builder.ToQuadMesh3D();
+        }
+
     }
 }
